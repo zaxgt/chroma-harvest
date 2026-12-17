@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chroma Harvest · Pull a palette from a photo.</title>
+<style>
+*{box-sizing:border-box}body{--a:#f5ba66;margin:0;color:#f5f5f7;background:#101114;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1160px,93%);margin:0 auto 32px}header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:82px;border-bottom:1px solid #ffffff20}header strong{letter-spacing:-1px;font-size:23px}
+em{display:inline-block;width:17px;height:20px;background:var(--a);border-radius:60% 10%;margin:0 12px 0 3px;box-shadow:-5px 0 0 #ffffff60}
+a{color:inherit;text-decoration:none}a:hover{color:var(--a)}h1{font-size:clamp(26px,3.8vw,48px);letter-spacing:-.05em;line-height:1.04;margin:36px 0 27px}
+article{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:20px;align-items:start}
+section,aside{background:#1b1c21;border:1px solid #ffffff16;border-radius:20px;overflow:hidden}
+section{min-height:470px;display:grid;align-content:center;justify-items:center;padding:24px}
+aside{padding:22px;display:grid;gap:17px}small,footer,header a{color:#acafba;font-size:13px}footer{margin-top:20px}footer span{max-width:85%}
+button,input,textarea,select{font:inherit;color:inherit;accent-color:var(--a);min-width:0}button,select,input:not([type=range],[type=checkbox],[type=file]),textarea{background:#272931;border:1px solid #ffffff1e;border-radius:10px;padding:10px 12px}
+button{font-weight:600;cursor:pointer}button:hover,select:hover{border-color:var(--a)}button:active{transform:translateY(1px)}button:disabled{opacity:.42;cursor:default}
+.primary,button[aria-pressed=true]{background:var(--a);color:#111319}input,textarea,select{width:100%}input[type=checkbox]{width:auto}input[type=color]{height:47px}input[type=range]{margin:12px 0 0}label{font-size:14px;display:block}label>input:not([type=checkbox]),label>select{margin-top:7px}output{color:var(--a);float:right}
+.row>*{flex:1}canvas,svg{max-width:100%;height:auto;display:block}textarea{resize:vertical;min-height:95px;font:14px/1.55 monospace}#msg{overflow-wrap:anywhere}input[type=file]{font-size:13px}::file-selector-button{background:#373945;border:0;border-radius:7px;padding:10px;color:white;cursor:pointer;margin-right:10px}
+@media(max-width:760px){article{grid-template-columns:1fr}section{min-height:0;padding:14px}header{height:64px}h1{margin:22px 0}aside{padding:16px}footer{align-items:flex-start}}
+#image{max-height:50vh;object-fit:contain}#swatches{display:flex;width:100%;margin-top:16px;flex-wrap:wrap}#swatches button{flex:1;padding:30px 6px;border-radius:0;font:13px monospace}
+</style>
+<main><header><strong><em></em>Chroma Harvest</strong><a href="https://github.com/zaxgt/chroma-harvest">Source ↗</a></header>
+<h1>Pull a palette from a photo.</h1>
+<article><section><canvas id="image"></canvas><div id="swatches"></div></section><aside><input type="file" accept="image/*" aria-label="Choose image" id="file"><label>Colors <output id="n"></output><input type="range" min="3" max="9" value="5" id="count"></label><label>Palette CSS<textarea id="css" readonly rows="10"></textarea></label><button class="primary" id="copy">Copy variables</button><button id="save">Download palette CSS</button><small role="status" id="msg"></small></aside></article>
+<footer><span>Drop an image or paste one from your clipboard. The palette uses local color clustering and ignores transparent pixels.</span><a href="https://github.com/zaxgt">zaxgt ↗</a></footer></main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const say=text=>$('msg').textContent=text
+function save(blob,ext){
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(blob);a.download='chroma-harvest.'+ext;a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+function png(canvas){canvas.toBlob(blob=>blob?save(blob,'png'):say('Export failed. Try a smaller image.'))}
+
+const canvas=$('image'),ctx=canvas.getContext('2d')
+let source=document.createElement('canvas')
+source.width=1080;source.height=580
+const d=source.getContext('2d'),sky=d.createLinearGradient(0,0,0,480)
+sky.addColorStop(0,'#444870');sky.addColorStop(.6,'#eb8675');sky.addColorStop(1,'#ffc177')
+d.fillStyle=sky;d.fillRect(0,0,1080,580)
+d.fillStyle='#ffe9ad';d.beginPath();d.arc(715,247,134,0,7);d.fill()
+;['#ca6058','#803f50','#362c4c','#161e31'].forEach((color,j)=>{
+ d.fillStyle=color;d.beginPath();d.moveTo(0,580)
+ for(let x=0;x<=1080;x+=3)d.lineTo(x,290+74*j+65*Math.sin(x/170+j*2)+11*Math.cos(x/37)+3*Math.sin(x/6))
+ d.lineTo(1080,580);d.fill()
+})
+function draw(){
+ const scale=Math.min(1,1100/source.width,700/source.height)
+ canvas.width=Math.max(1,source.width*scale);canvas.height=Math.max(1,source.height*scale)
+ ctx.drawImage(source,0,0,canvas.width,canvas.height)
+ const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data,points=[]
+ for(let i=0;i<pixels.length;i+=4*Math.max(1,Math.floor(pixels.length/40000)))if(pixels[i+3]>100)points.push([pixels[i],pixels[i+1],pixels[i+2]])
+ const n=+$('count').value;$('n').textContent=n
+ $('swatches').replaceChildren();$('css').value=''
+ if(!points.length)return say('Choose an image with visible pixels.')
+ const dist=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2
+ let centers=[points[0]]
+ const near=points.map(()=>Infinity)
+ while(centers.length<n){
+  let best=0
+  points.forEach((p,i)=>{near[i]=Math.min(near[i],dist(p,centers.at(-1)));if(near[i]>near[best])best=i})
+  if(!near[best])break
+  centers.push(points[best])
+ }
+ for(let step=0;step<9;step++){
+  const sums=centers.map(()=>[0,0,0,0])
+  for(const p of points){
+   let j=0
+   for(let k=1;k<centers.length;k++)if(dist(p,centers[k])<dist(p,centers[j]))j=k
+   for(let c=0;c<3;c++)sums[j][c]+=p[c]
+   sums[j][3]++
+  }
+  centers=sums.filter(a=>a[3]).map(a=>a.slice(0,3).map(v=>Math.round(v/a[3])))
+ }
+ const light=p=>p[0]*.299+p[1]*.587+p[2]*.114
+ const vars=centers.sort((a,b)=>light(a)-light(b)).map((p,i)=>{
+  const hex='#'+p.map(v=>v.toString(16).padStart(2,'0')).join('')
+  const b=document.createElement('button');b.style.background=hex;b.style.color=light(p)>145?'#111':'white'
+  b.textContent=hex;b.onclick=()=>copy(hex);$('swatches').append(b)
+  return '  --tone-'+(i+1)+': '+hex+';'
+ })
+ $('css').value=[':root {',...vars,'}'].join('\n');say(vars.length+' tones extracted · tap a swatch to copy')
+}
+async function copy(s){try{await navigator.clipboard.writeText(s);say('Copied to clipboard')}catch{prompt('Copy this color',s)}}
+function openImage(file){
+ if(!file)return
+ const url=URL.createObjectURL(file),im=new Image()
+ im.onload=()=>{URL.revokeObjectURL(url);source=im;draw()}
+ im.onerror=()=>{URL.revokeObjectURL(url);say('Cannot read that image. Try JPEG, WebP or PNG.')}
+ im.src=url
+}
+$('file').onchange=e=>openImage(e.target.files[0])
+window.ondragover=e=>e.preventDefault()
+window.ondrop=e=>{e.preventDefault();openImage(e.dataTransfer.files[0])}
+window.onpaste=e=>openImage(e.clipboardData.files[0])
+$('count').oninput=draw;$('copy').onclick=()=>copy($('css').value)
+$('save').onclick=()=>save(new Blob([$('css').value],{type:'text/css'}),'css')
+draw()
+</script></html>
